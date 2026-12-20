@@ -12,8 +12,12 @@ un digest con Apprise. **Non è un'app Django.** È un pacchetto Python con una 
   La regola "niente SMTP" di SASA non si applica qui: SMTP è solo una delle opzioni di Apprise.
 - **Claude**: `ANTHROPIC_MODEL=auto` sceglie l'Opus più recente, con ripiego su
   `MODELLO_COLLAUDATO` (`jobist/modelli.py`, dove ci sono anche i prezzi); adaptive thinking,
-  `web_search_20260209`, gestione di `pause_turn`, `fallbacks="default"` (beta `server-side-fallback-2026-07-01`) e una seconda
-  chiamata con output `json_schema` per l'estrazione. SDK `anthropic` 2.x.
+  gestione di `pause_turn`, `fallbacks="default"` (beta `server-side-fallback-2026-07-01`) e
+  output `json_schema` per l'estrazione. SDK `anthropic` 2.x.
+- **Ricerca** (`jobist/search.py`): un giro per le aziende seguite e uno per ogni gruppo di
+  `JOB_SEARCH_RUOLO` separato da `;`, poi verifica con `web_fetch` e punteggio, poi estrazione.
+  Limiti per giro e `COSTO_MASSIMO`. Un giro unico esauriva le ricerche sulle prime aziende.
+- **Criteri personali**: mai nel repo (è pubblico). Stanno in `stacks/criteri.yaml`, ignorato.
 - Configurazione con `pydantic-settings` (`jobist/config.py`). Le liste CSV usano `NoDecode`.
 
 ## Comandi

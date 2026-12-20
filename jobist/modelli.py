@@ -21,6 +21,8 @@ _PREZZI = {
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
 }
 _PREZZO_RICERCA = 10 / 1000
+# Per i modelli non in listino si usa il prezzo più alto, così il tetto di spesa regge.
+_PREZZO_IGNOTO = max(_PREZZI.values())
 _SCRITTURA_CACHE = 1.25  # moltiplicatore sul prezzo di input
 
 
@@ -61,8 +63,7 @@ class Consumi:
 
         if modello not in _PREZZI:
             self.senza_prezzo.add(modello)
-            return
-        p_input, p_output, p_cache = _PREZZI[modello]
+        p_input, p_output, p_cache = _PREZZI.get(modello, _PREZZO_IGNOTO)
         self.costo += (
             usage.input_tokens * p_input
             + scritti * p_input * _SCRITTURA_CACHE
@@ -77,5 +78,5 @@ class Consumi:
             f"costo_stimato=${self.costo:.2f}"
         )
         if self.senza_prezzo:
-            testo += f" (parziale, prezzo ignoto per: {', '.join(sorted(self.senza_prezzo))})"
+            testo += f" (per eccesso, prezzo ignoto per: {', '.join(sorted(self.senza_prezzo))})"
         return testo

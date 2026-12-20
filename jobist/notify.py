@@ -25,7 +25,9 @@ def componi_digest(annunci: list[Annuncio], data: str) -> tuple[str, str]:
     voci = "".join(
         f'<li><a href="{escape(a.url)}"><strong>{escape(a.titolo)}</strong></a>'
         + (f" <em>({escape(a.fonte)})</em>" if a.fonte else "")
+        + (f" {a.punteggio}/100" if a.punteggio is not None else "")
         + (f"<br>{escape(a.sommario)}" if a.sommario else "")
+        + (f"<br>Da verificare: {escape(a.note)}" if a.note else "")
         + "</li>"
         for a in annunci
     )

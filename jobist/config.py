@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     # --- Criteri di ricerca (i campi vuoti vengono ignorati) ------------------
     job_search_query: str = ""  # profilo in testo libero, sempre incluso nel brief
+    # Più gruppi di ruoli separati da ";": ogni gruppo ha il suo giro di ricerca.
     job_search_ruolo: str = ""
     job_search_stack: str = ""
     job_search_seniority: str = ""
@@ -42,9 +43,16 @@ class Settings(BaseSettings):
     job_search_esclusioni: str = ""
     job_search_giorni: int = Field(14, ge=1)
     job_search_max_risultati: int = Field(10, ge=1)
+    job_search_punteggio_minimo: int = Field(50, ge=0, le=100)
 
-    # --- Tool web_search ----------------------------------------------------
+    # --- Tool web_search e web_fetch (limiti per ogni giro) -------------------
     web_search_max_uses: int = Field(8, ge=1)
+    web_fetch_max_uses: int = Field(8, ge=1)
+    # Pagine che la verifica finale può aprire
+    verifica_max_pagine: int = Field(25, ge=1)
+    # Dollari per esecuzione: vicino alla soglia non partono altri giri. La verifica di quanto
+    # già trovato si fa comunque, quindi il tetto può essere superato di poco.
+    costo_massimo: float = Field(5.0, gt=0)
     web_search_allowed_domains: CsvList = []
     web_search_blocked_domains: CsvList = []
     web_search_country: str = "IT"

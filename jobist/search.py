@@ -1,7 +1,13 @@
-"""Ricerca degli annunci con Claude: web_search per trovarli, poi estrazione in JSON."""
+"""Ricerca degli annunci con Claude, in tre fasi.
+
+1. Più giri di ricerca sul web, ognuno con i propri limiti: aziende seguite e gruppi di ruoli.
+2. Verifica dei candidati: apre le pagine, controlla i requisiti e assegna un punteggio.
+3. Estrazione in JSON.
+"""
 
 import json
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -33,15 +39,58 @@ _SCHEMA_ANNUNCI = {
                         "type": "string",
                         "description": "1-2 frasi in italiano sul perché è pertinente",
                     },
+                    "punteggio": {"type": "integer", "description": "Pertinenza da 0 a 100"},
+                    "note": {
+                        "type": "string",
+                        "description": "Dubbi e dati mancanti, es. RAL non indicata; o vuoto",
+                    },
                 },
-                "required": ["url", "titolo", "fonte", "sommario"],
+                "required": ["url", "titolo", "fonte", "sommario", "punteggio", "note"],
                 "additionalProperties": False,
             },
-        }
+        },
+        "scartati": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "titolo": {"type": "string"},
+                    "motivo": {"type": "string", "description": "Motivo dello scarto, breve"},
+                },
+                "required": ["url", "titolo", "motivo"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["annunci"],
+    "required": ["annunci", "scartati"],
     "additionalProperties": False,
 }
+
+
+@dataclass(frozen=True, slots=True)
+class Giro:
+    nome: str
+    obiettivo: str
+
+
+def giri_di_ricerca(s: Settings) -> list[Giro]:
+    """Un giro per le aziende seguite e uno per ogni gruppo di ruoli separato da ";"."""
+    giri = []
+    if seguite := s.job_search_aziende_seguite.strip():
+        giri.append(Giro("aziende seguite", (
+            f"controlla le posizioni aperte di queste aziende: {seguite}. Cerca per ognuna la "
+            "pagina carriere e aprila, senza spendere tutte le ricerche sulla prima."
+        )))
+    altrove = " Le aziende seguite hanno un giro a parte: non cercarle qui." if giri else ""
+    ruoli = [r.strip() for r in s.job_search_ruolo.split(";") if r.strip()]
+    giri += [
+        Giro(ruolo, f"cerca solo questi ruoli: {ruolo}. Varia settori e fonti.{altrove}")
+        for ruolo in ruoli
+    ]
+    if not ruoli:
+        giri.append(Giro("profilo", f"cerca i ruoli adatti al profilo.{altrove}"))
+    return giri
 
 
 def costruisci_brief(s: Settings) -> str:
@@ -57,6 +106,7 @@ def costruisci_brief(s: Settings) -> str:
         ("RAL minima", s.job_search_ral_minima),
         ("Lingue ammesse", s.job_search_lingue),
         ("Aziende cercate", s.job_search_aziende),
+        ("Aziende seguite", s.job_search_aziende_seguite),
         ("Da escludere", s.job_search_esclusioni),
     ]
     return "\n".join(
@@ -66,7 +116,7 @@ def costruisci_brief(s: Settings) -> str:
 
 def web_search_tool(s: Settings) -> dict:
     tool: dict = {
-        "type": "web_search_20260209",
+        "type": "web_search_20260318",
         "name": "web_search",
         "max_uses": s.web_search_max_uses,
     }
@@ -89,6 +139,16 @@ def web_search_tool(s: Settings) -> dict:
     return tool
 
 
+def web_fetch_tool(max_uses: int) -> dict:
+    return {
+        "type": "web_fetch_20260318",
+        "name": "web_fetch",
+        "max_uses": max_uses,
+        "max_content_tokens": 10_000,
+        "use_cache": False,  # un annuncio chiuso può risultare ancora aperto in cache
+    }
+
+
 def _regole_opzionali(s: Settings) -> str:
     """Regole che dipendono dai criteri valorizzati."""
     regole = []
@@ -109,42 +169,73 @@ def _regole_opzionali(s: Settings) -> str:
             f"Lingue ammesse: {lingue}. Scarta gli annunci che ne richiedono altre come "
             "requisito; se sono solo un vantaggio, tienili."
         )
-    if seguite := s.job_search_aziende_seguite.strip():
-        regole.append(
-            f"Controlla sempre le posizioni aperte di queste aziende: {seguite}. Dedica almeno "
-            "metà delle ricerche ad altre aziende."
-        )
     return "".join(f"- {r}\n" for r in regole)
 
 
-def _prompt(s: Settings, brief: str, gia_visti: list[str]) -> str:
+def _premessa(s: Settings, brief: str) -> str:
+    """Criteri e regole comuni ai giri di ricerca e alla verifica."""
     oggi = datetime.now(ZoneInfo(s.timezone)).date()
     soglia = oggi - timedelta(days=s.job_search_giorni)
-    prompt = (
-        "Cerca offerte di lavoro davvero pertinenti per questo profilo.\n"
+    return (
         f"Oggi è il {oggi:%d/%m/%Y}.\n\n"
         f"Criteri:\n{brief}\n\n"
         "Regole:\n"
-        "- Usa fonti diverse: job board, pagine carriere delle aziende, LinkedIn.\n"
         f"- Solo annunci pubblicati dopo il {soglia:%d/%m/%Y} e ancora aperti. Se la data "
         "non è indicata ma l'annuncio risulta aperto, tienilo e scrivi \"data non indicata\".\n"
         "- Rispetta le esclusioni indicate nei criteri. Le eccezioni scritte nei criteri "
         "prevalgono su tutte queste regole.\n"
         f"{_regole_opzionali(s)}"
         "- Ogni risultato è un singolo annuncio con URL diretto, non una pagina di elenco.\n"
-        f"- Al massimo {s.job_search_max_risultati} risultati, i più rilevanti.\n"
-        "- Per ognuno: url, titolo, fonte e 1-2 frasi in italiano con il motivo concreto "
-        "della pertinenza (stack, seniority, modalità, località, RAL)."
+    )
+
+
+def _prompt(s: Settings, brief: str, gia_visti: list[str], giro: Giro) -> str:
+    prompt = (
+        "Cerca offerte di lavoro per questo profilo.\n"
+        f"Obiettivo di questo giro: {giro.obiettivo}\n"
+        f"{_premessa(s, brief)}"
+        "- Usa fonti diverse: pagine carriere delle aziende, job board, LinkedIn.\n"
+        "- Gli annunci saranno verificati dopo: nel dubbio includili e segnala il dubbio.\n"
+        f"- Al massimo {s.job_search_max_risultati} annunci, i più rilevanti.\n"
+        "- Per ognuno: url, titolo, azienda e quello che sai su stack, seniority, modalità, "
+        "sede, lingue, RAL e data.\n\n"
+        f"Hai al massimo {s.web_search_max_uses} ricerche e {s.web_fetch_max_uses} pagine da "
+        "aprire; ogni query conta, anche se ne lanci più d'una insieme. Distribuiscile sull'intero "
+        "obiettivo. Quando finiscono è il limite previsto, non un guasto: rispondi con gli "
+        "annunci trovati fino a quel momento."
     )
     if gia_visti:
         prompt += "\n\nQuesti annunci li conosco già, non riproporli:\n" + "\n".join(gia_visti)
     return prompt
 
 
+def _prompt_verifica(s: Settings, brief: str, candidati: str) -> str:
+    return (
+        "Verifica questi annunci di lavoro, trovati da ricerche precedenti, e scegli quelli "
+        "adatti al profilo.\n"
+        f"{_premessa(s, brief)}\n"
+        "Come procedere:\n"
+        "- Unisci i doppioni: stesso ruolo nella stessa azienda su siti diversi. Tieni l'URL "
+        "dell'azienda, se c'è.\n"
+        "- Scarta subito quelli chiaramente fuori criterio. Apri la pagina degli altri e "
+        "controlla che l'annuncio sia aperto, più requisiti, sede, lingue, RAL e data.\n"
+        f"- Puoi aprire al massimo {s.verifica_max_pagine} pagine: parti dai più promettenti. "
+        "Se una pagina non si apre o non è leggibile, tieni l'annuncio se è promettente e "
+        "scrivi \"non verificato\".\n"
+        "- Assegna un punteggio da 0 a 100: 80 o più per un'ottima corrispondenza, 50-79 se "
+        "ci sono compromessi, sotto 50 se non vale la pena candidarsi.\n"
+        f"- Al massimo {s.job_search_max_risultati} annunci, dal punteggio più alto.\n"
+        "- Per ognuno: url, titolo, fonte, punteggio, 1-2 frasi in italiano con il motivo "
+        "concreto della pertinenza, e una nota con dubbi e dati mancanti.\n"
+        "- Poi elenca gli scartati: url, titolo e motivo in poche parole.\n\n"
+        f"Annunci da verificare:\n\n{candidati}"
+    )
+
+
 def _crea(client: anthropic.Anthropic, modello: str, consumi: Consumi, **kwargs):
     risposta = client.beta.messages.create(
         model=modello,
-        max_tokens=16000,
+        max_tokens=32000,
         betas=_BETAS,
         fallbacks="default",
         **kwargs,
@@ -153,10 +244,15 @@ def _crea(client: anthropic.Anthropic, modello: str, consumi: Consumi, **kwargs)
     return risposta
 
 
-def _ricerca_web(
-    client: anthropic.Anthropic, s: Settings, modello: str, consumi: Consumi, prompt: str
+def _esegui(
+    client: anthropic.Anthropic,
+    s: Settings,
+    modello: str,
+    consumi: Consumi,
+    prompt: str,
+    tools: list[dict],
 ) -> str:
-    """Fase 1: ricerca sul web. Restituisce il testo con gli annunci proposti."""
+    """Esegue un turno con i tool web, riprendendolo se va in pausa, e ne restituisce il testo."""
     messages: list[dict] = [{"role": "user", "content": prompt}]
     testi: list[str] = []
     extra: dict = {}
@@ -167,7 +263,7 @@ def _ricerca_web(
             consumi,
             thinking={"type": "adaptive"},
             output_config={"effort": s.anthropic_effort},
-            tools=[web_search_tool(s)],
+            tools=tools,
             messages=messages,
             **extra,
         )
@@ -180,13 +276,13 @@ def _ricerca_web(
         if risposta.container:
             extra["container"] = risposta.container.id
 
-    logger.info("Ricerca terminata (stop_reason=%s, request_id=%s)",
-                risposta.stop_reason, risposta._request_id)
+    logger.info("Turno terminato (stop_reason=%s, request_id=%s, costo finora $%.2f)",
+                risposta.stop_reason, risposta._request_id, consumi.costo)
     if risposta.stop_reason == "refusal":
-        logger.warning("Ricerca rifiutata dal modello: %s", risposta.stop_details)
+        logger.warning("Richiesta rifiutata dal modello: %s", risposta.stop_details)
         return ""
     if risposta.stop_reason != "end_turn":
-        logger.warning("Ricerca interrotta prima della fine: risultati forse incompleti")
+        logger.warning("Turno interrotto prima della fine: risultati forse incompleti")
     return "\n".join(testi).strip()
 
 
@@ -196,12 +292,12 @@ def cerca_annunci(s: Settings, gia_visti: list[str] | None = None) -> list[Annun
         raise ValueError("Nessun criterio di ricerca: imposta JOB_SEARCH_QUERY o i JOB_SEARCH_*")
 
     client = anthropic.Anthropic(api_key=s.anthropic_api_key.get_secret_value(), timeout=900)
-    prompt = _prompt(s, brief, gia_visti or [])
+    gia_visti = gia_visti or []
     modello = scegli_modello(client, s.anthropic_model)
     logger.info("Modello: %s", modello)
     consumi = Consumi()
     try:
-        return _cerca(client, s, modello, consumi, prompt)
+        return _cerca(client, s, modello, consumi, brief, gia_visti)
     except (
         anthropic.BadRequestError, anthropic.NotFoundError, anthropic.PermissionDeniedError
     ) as e:
@@ -209,20 +305,69 @@ def cerca_annunci(s: Settings, gia_visti: list[str] | None = None) -> list[Annun
         if s.anthropic_model != AUTO or modello == MODELLO_COLLAUDATO:
             raise
         logger.warning("%s non utilizzabile (%s): riprovo con %s", modello, e, MODELLO_COLLAUDATO)
-        return _cerca(client, s, MODELLO_COLLAUDATO, consumi, prompt)
+        return _cerca(client, s, MODELLO_COLLAUDATO, consumi, brief, gia_visti)
     finally:
         logger.info("Consumi: %s", consumi)
 
 
+def _candidati(
+    client: anthropic.Anthropic,
+    s: Settings,
+    modello: str,
+    consumi: Consumi,
+    brief: str,
+    gia_visti: list[str],
+) -> str:
+    """Fase 1: un giro di ricerca per obiettivo, finché c'è margine di spesa."""
+    testi: list[str] = []
+    errore: anthropic.APIError | None = None
+    for giro in giri_di_ricerca(s):
+        # Il 25% del tetto resta per la verifica.
+        if consumi.costo >= s.costo_massimo * 0.75:
+            logger.warning("Vicino al tetto di spesa: salto il giro %r", giro.nome)
+            continue
+        logger.info("Giro di ricerca: %s", giro.nome)
+        try:
+            testo = _esegui(
+                client, s, modello, consumi, _prompt(s, brief, gia_visti, giro),
+                [web_search_tool(s), web_fetch_tool(s.web_fetch_max_uses)],
+            )
+        except (
+            anthropic.APIConnectionError, anthropic.RateLimitError, anthropic.InternalServerError
+        ) as e:
+            logger.warning("Giro %r fallito: %s", giro.nome, e)
+            errore = e
+            continue
+        if testo:
+            testi.append(f"## Giro: {giro.nome}\n\n{testo}")
+    if errore and not testi:
+        raise errore
+    return "\n\n".join(testi)
+
+
 def _cerca(
-    client: anthropic.Anthropic, s: Settings, modello: str, consumi: Consumi, prompt: str
+    client: anthropic.Anthropic,
+    s: Settings,
+    modello: str,
+    consumi: Consumi,
+    brief: str,
+    gia_visti: list[str],
 ) -> list[Annuncio]:
-    testo = _ricerca_web(client, s, modello, consumi, prompt)
-    if not testo:
+    candidati = _candidati(client, s, modello, consumi, brief, gia_visti)
+    if not candidati:
         logger.warning("La ricerca non ha prodotto testo")
         return []
 
-    # Fase 2: estrazione strutturata (output vincolato allo schema JSON).
+    logger.info("Verifica dei candidati")
+    testo = _esegui(
+        client, s, modello, consumi, _prompt_verifica(s, brief, candidati),
+        [web_fetch_tool(s.verifica_max_pagine)],
+    )
+    if not testo:
+        logger.warning("La verifica non ha prodotto testo")
+        return []
+
+    # Fase 3: estrazione strutturata (output vincolato allo schema JSON).
     estrazione = _crea(
         client,
         modello,
@@ -233,9 +378,8 @@ def _cerca(
         },
         messages=[{
             "role": "user",
-            "content": "Estrai gli annunci di lavoro proposti in questo testo, non quelli "
-                       "citati come scartati. Includi solo quelli con un URL valido e riporta "
-                       "nel sommario le note come \"RAL non indicata\".\n\n" + testo,
+            "content": "Estrai gli annunci di lavoro proposti in questo testo e, a parte, "
+                       "quelli scartati. Includi solo quelli con un URL valido.\n\n" + testo,
         }],
     )
     if estrazione.stop_reason == "refusal":
@@ -249,14 +393,25 @@ def _cerca(
         logger.exception("JSON di estrazione non valido: %s", payload[:500])
         return []
 
+    for a in dati.get("scartati", []):
+        logger.info("Scartato: %s (%s): %s", a.get("titolo"), a.get("url"), a.get("motivo"))
+
     annunci = []
-    for a in dati.get("annunci", [])[: s.job_search_max_risultati]:
+    for a in dati.get("annunci", []):
         url = a.get("url", "").strip()
-        if url.startswith(("http://", "https://")):
-            annunci.append(Annuncio(
-                url=url,
-                titolo=a.get("titolo", "").strip() or url,
-                fonte=a.get("fonte", "").strip(),
-                sommario=a.get("sommario", "").strip(),
-            ))
-    return annunci
+        punteggio = a.get("punteggio", 0)
+        if not url.startswith(("http://", "https://")):
+            continue
+        if punteggio < s.job_search_punteggio_minimo:
+            logger.info("Sotto il punteggio minimo: %s (%s): %d", a.get("titolo"), url, punteggio)
+            continue
+        annunci.append(Annuncio(
+            url=url,
+            titolo=a.get("titolo", "").strip() or url,
+            fonte=a.get("fonte", "").strip(),
+            sommario=a.get("sommario", "").strip(),
+            punteggio=punteggio,
+            note=a.get("note", "").strip(),
+        ))
+    annunci.sort(key=lambda a: a.punteggio or 0, reverse=True)
+    return annunci[: s.job_search_max_risultati]
