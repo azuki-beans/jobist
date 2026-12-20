@@ -79,6 +79,7 @@ def test_regole_opzionali(settings):
     base = _prompt(settings, "x", [])
     assert "RAL" not in base.split("Regole:")[1].split("- Ogni risultato")[0]
     assert "Lingue ammesse" not in base
+    assert "eccezioni scritte nei criteri prevalgono" in base
     settings.job_search_ral_minima = "50.000 €"
     settings.job_search_lingue = "italiano, inglese"
     settings.job_search_aziende_seguite = "Acme, Esempio"
