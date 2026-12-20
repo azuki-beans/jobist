@@ -73,13 +73,13 @@ gcloud run jobs add-iam-policy-binding jobist --project $PROJECT --region $REGIO
   --role roles/run.invoker
 
 gcloud scheduler jobs create http jobist-giornaliero --project $PROJECT --location $REGION \
-  --schedule "0 8 * * 1,4" --time-zone "Europe/Rome" --http-method POST \
+  --schedule "0 8 * * 1" --time-zone "Europe/Rome" --http-method POST \
   --uri "https://run.googleapis.com/v2/projects/$PROJECT/locations/$REGION/jobs/jobist:run" \
   --oauth-service-account-email jobist-scheduler@$PROJECT.iam.gserviceaccount.com
 ```
 
-`0 8 * * 1,4` significa lunedì e giovedì alle 8:00. I giorni vanno da 0 (domenica) a 6 (sabato);
-`0 8 * * *` lo fa girare tutti i giorni. La finestra di ricerca (`JOB_SEARCH_GIORNI`, default 14)
+`0 8 * * 1` significa ogni lunedì alle 8:00. I giorni vanno da 0 (domenica) a 6 (sabato);
+`0 8 * * *` lo fa girare tutti i giorni. La finestra di ricerca (`JOB_SEARCH_GIORNI`, default 60)
 deve restare più lunga dell'intervallo tra due esecuzioni.
 
 ### Cambiare la pianificazione
@@ -91,7 +91,7 @@ Da riga di comando:
 
 ```bash
 gcloud scheduler jobs update http jobist-giornaliero --project $PROJECT --location $REGION \
-  --schedule "0 8 * * 1,4" --time-zone "Europe/Rome"
+  --schedule "0 8 * * 1" --time-zone "Europe/Rome"
 ```
 
 Dalla console: **Cloud Scheduler** (non la pagina del job Cloud Run), seleziona la regione del

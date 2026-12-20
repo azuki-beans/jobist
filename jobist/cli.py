@@ -24,7 +24,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     s = get_settings()
     with apri_archivio(s.jobist_db_path, s.jobist_db_gcs_uri) as archivio:
         if not args.solo_invio:
-            trovati = cerca_annunci(s, gia_visti=archivio.url_recenti())
+            trovati = cerca_annunci(s, gia_visti=archivio.url_recenti(5000))
             nuovi = archivio.aggiungi(trovati)
             logger.info("Annunci trovati: %d, nuovi: %d", len(trovati), nuovi)
 

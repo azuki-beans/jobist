@@ -14,8 +14,9 @@ un digest con Apprise. **Non è un'app Django.** È un pacchetto Python con una 
   `MODELLO_COLLAUDATO` (`jobist/modelli.py`, dove ci sono anche i prezzi); adaptive thinking,
   gestione di `pause_turn`, `fallbacks="default"` (beta `server-side-fallback-2026-07-01`) e
   output `json_schema` per l'estrazione. SDK `anthropic` 2.x.
-- **Ricerca** (`jobist/search.py`): un giro per le aziende seguite e uno per ogni gruppo di
-  `JOB_SEARCH_RUOLO` separato da `;`, poi verifica con `web_fetch` e punteggio, poi estrazione.
+- **Ricerca** (`jobist/search.py`): letture dirette (`jobist/bacheche.py`: API Lever/Ashby/
+  Greenhouse e pagine carriere), un giro web per gruppo di `JOB_SEARCH_RUOLO` separato da `;`
+  (a rotazione con `JOB_SEARCH_GIRI`), verifica con `web_fetch` e punteggio, estrazione.
   Limiti per giro e `COSTO_MASSIMO`. Un giro unico esauriva le ricerche sulle prime aziende.
 - **Criteri personali**: mai nel repo (è pubblico). Stanno in `stacks/criteri.yaml`, ignorato.
 - Configurazione con `pydantic-settings` (`jobist/config.py`). Le liste CSV usano `NoDecode`.

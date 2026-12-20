@@ -1,6 +1,7 @@
 import json
 import sqlite3
-from datetime import UTC, datetime
+import urllib.error
+from datetime import UTC, date, datetime
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock
 
@@ -8,11 +9,13 @@ import anthropic
 import httpx2
 import pytest
 
+from jobist import bacheche
 from jobist.config import Settings
 from jobist.modelli import MODELLO_COLLAUDATO, Consumi, scegli_modello
 from jobist.notify import _urls, componi_digest
 from jobist.search import (
     Giro,
+    _a_rotazione,
     _esegui,
     _prompt,
     cerca_annunci,
@@ -198,3 +201,83 @@ def test_archivio_esistente_viene_aggiornato():
     archivio = Archivio(conn)
     archivio.aggiungi([Annuncio(url="https://x.it/1", titolo="N", punteggio=80, note="RAL")])
     assert [(a.titolo, a.punteggio) for a in archivio.da_inviare()] == [("N", 80), ("V", None)]
+
+
+def test_rotazione_settimanale():
+    ruoli = ["A", "B", "C"]
+    assert _a_rotazione(ruoli, 0, date(2026, 12, 21)) == ruoli
+    lunedi, domenica = date(2026, 12, 21), date(2026, 12, 27)
+    prima, dopo = _a_rotazione(ruoli, 2, lunedi), _a_rotazione(ruoli, 2, date(2026, 12, 28))
+    assert prima == _a_rotazione(ruoli, 2, domenica)  # stessa settimana
+    assert prima[0] == dopo[0] == "A"
+    assert {prima[1], dopo[1]} == {"B", "C"}
+
+
+def test_aziende_seguite_senza_giro_se_lette_direttamente(settings):
+    settings.job_search_aziende_seguite = "Acme"
+    settings.job_search_bacheche = ["lever:acme"]
+    assert [g.nome for g in giri_di_ricerca(settings)] == ["profilo"]
+
+
+def test_bacheche_filtri_ed_errori(monkeypatch):
+    dati = {"jobs": [
+        {"title": t, "jobUrl": f"https://jobs.ashbyhq.com/acme/{t}", "location": sede,
+         "publishedAt": f"{giorno}T10:00:00.000+00:00"}
+        for t, sede, giorno in [("ok", "Milan", "2026-12-10"), ("visto", "Milan", "2026-12-10"),
+                                ("vecchio", "Milan", "2026-01-10"),
+                                ("lontano", "Tokyo", "2026-12-10")]
+    ]}
+
+    def finto(url):
+        if "acme" in url:
+            return dati
+        raise urllib.error.URLError("giù")
+
+    monkeypatch.setattr(bacheche, "_json", finto)
+    trovate = bacheche.leggi_bacheche(
+        ["ashby:acme", "lever:rotta", "sconosciuta:x"], ["milan"], date(2026, 11, 1),
+        {"https://jobs.ashbyhq.com/acme/visto"})
+    assert [p.titolo for p in trovate] == ["ok"]
+
+
+def test_html_in_testo():
+    html = ("<nav>menu</nav><h1>Ruoli</h1><script>x()</script><a href='/lavoro/1'>Dev</a>"
+            "<a href='https://eur02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fx.it%2F2'>"
+            "Ops</a>")
+    testo = bacheche.html_in_testo(html, "https://acme.it/carriere")
+    assert testo == "Ruoli\nDev [https://acme.it/lavoro/1] Ops [https://x.it/2]"
+
+
+def test_ancora_aperto(monkeypatch):
+    def scarica(url):
+        if url.endswith("/chiuso"):
+            raise urllib.error.HTTPError(url, 404, "no", None, None)
+        if url.endswith("/guasto"):
+            raise urllib.error.HTTPError(url, 503, "no", None, None)
+        return b"{}"
+
+    monkeypatch.setattr(bacheche, "_scarica", scarica)
+    assert bacheche.ancora_aperto("https://jobs.lever.co/acme/aperto") is True
+    assert bacheche.ancora_aperto("https://jobs.lever.co/acme/chiuso") is False
+    assert bacheche.ancora_aperto("https://jobs.lever.co/acme/guasto") is None
+    assert bacheche.ancora_aperto("https://altro.it/1") is None
+
+
+def test_letture_dirette_ed_esclusione_dei_chiusi(settings, monkeypatch):
+    settings.anthropic_model = "claude-opus-5-5"
+    settings.job_search_bacheche = ["lever:acme"]
+    posizioni = [bacheche.Posizione("acme", t, f"https://jobs.lever.co/acme/{t}", "Milan",
+                                    descrizione=f"testo {t}") for t in ("a", "b")]
+    monkeypatch.setattr("jobist.search.leggi_bacheche", lambda *a: posizioni)
+    monkeypatch.setattr("jobist.search.ancora_aperto", lambda url: not url.endswith("/x"))
+    dati = {"scartati": [], "annunci": [
+        {"url": f"https://jobs.lever.co/acme/{i}", "titolo": i, "fonte": "F", "sommario": "S",
+         "punteggio": 80, "note": ""} for i in ("b", "x")]}
+    client = MagicMock()
+    client.beta.messages.create.side_effect = [
+        _risposta("end_turn", '{"numeri": [1, 99]}'), _risposta("end_turn", "giro web"),
+        _risposta("end_turn", "verifica"), _risposta("end_turn", json.dumps(dati))]
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: client)
+    assert [a.titolo for a in cerca_annunci(settings)] == ["b"]
+    prompt = client.beta.messages.create.call_args_list[2].kwargs["messages"][0]["content"]
+    assert "testo b" in prompt and "testo a" not in prompt and "giro web" in prompt

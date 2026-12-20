@@ -1,7 +1,7 @@
 [project]
 name = "jobist"
 version = "0.2.0"
-description = "Job batch che cerca ogni giorno annunci di lavoro con Claude (web search) e invia un digest tramite Apprise (email, Telegram, Slack, ntfy, ...)"
+description = "Job batch che cerca annunci di lavoro con Claude (web search) e invia un digest tramite Apprise (email, Telegram, Slack, ntfy, ...)"
 authors = [{ name = "Marco Pavanelli" }]
 license = "MIT"
 readme = "README.md"

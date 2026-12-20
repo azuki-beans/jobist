@@ -1,6 +1,6 @@
 # jobist
 
-Job batch che ogni giorno cerca annunci di lavoro pertinenti con la **Claude API**
+Job batch che ogni settimana cerca annunci di lavoro pertinenti con la **Claude API**
 (tool `web_search`) e ti manda un digest con **[Apprise](https://github.com/caronc/apprise)**:
 email (SMTP o API come Resend, Brevo, SendGrid, SES), Telegram, Slack, Discord, ntfy e molti altri.
 
@@ -31,8 +31,11 @@ Tutto si configura con variabili d'ambiente: vedi [`.env.example`](.env.example)
 | `ANTHROPIC_MODEL`, `ANTHROPIC_EFFORT` | Modello (default `auto`: l'Opus più recente disponibile) e profondità della ricerca |
 | `NOTIFY_URLS` | Uno o più URL Apprise separati da spazio o virgola ([formati](https://github.com/caronc/apprise/wiki)) |
 | `JOB_SEARCH_*` | Criteri: ruolo, stack, seniority, modalità, località, area per il full remote (`JOB_SEARCH_AREA_REMOTO`, default `Europa`), RAL, lingue ammesse, tipo di aziende, aziende da seguire, esclusioni, freschezza, numero massimo |
+| `JOB_SEARCH_GIRI` | Gruppi di ruoli cercati a ogni esecuzione: il primo sempre, gli altri a rotazione settimanale (0 = tutti) |
+| `JOB_SEARCH_BACHECHE`, `JOB_SEARCH_BACHECHE_SEDI` | Bacheche con API pubblica da leggere (`lever:nome`, `ashby:nome`, `greenhouse:nome`) e filtro sulla sede |
+| `JOB_SEARCH_PAGINE` | Pagine carriere in HTML da leggere a ogni esecuzione |
 | `WEB_FETCH_MAX_USES`, `VERIFICA_MAX_PAGINE` | Pagine aperte per giro e nella verifica finale |
-| `COSTO_MASSIMO` | Dollari per esecuzione (default 5): vicino alla soglia non partono altri giri |
+| `COSTO_MASSIMO` | Dollari per esecuzione (default 3): vicino alla soglia non partono altri giri |
 | `WEB_SEARCH_*` | Numero di ricerche per giro, domini ammessi/esclusi, localizzazione |
 | `JOBIST_DB_PATH` | File SQLite locale |
 | `JOBIST_DB_GCS_URI` | `gs://bucket/jobist.sqlite3` per tenere il database su GCS |
@@ -70,7 +73,7 @@ Vedi [`docs/deploy-cloud-run.md`](docs/deploy-cloud-run.md).
 
 ## Costi
 
-L'infrastruttura (Cloud Run Job un paio di volte alla settimana, Scheduler, un file su GCS) rientra di norma
+L'infrastruttura (Cloud Run Job una volta alla settimana, Scheduler, un file su GCS) rientra di norma
 nel free tier di Google Cloud. La voce principale è la Claude API: token e ricerche web.
 `COSTO_MASSIMO`, `ANTHROPIC_EFFORT` e `WEB_SEARCH_MAX_USES` sono le leve per contenerla.
 A fine ricerca il log riporta token, numero di ricerche e costo stimato (riga `Consumi:`).
