@@ -24,10 +24,15 @@ CREATE TABLE IF NOT EXISTS annunci (
     fonte       TEXT NOT NULL DEFAULT '',
     sommario    TEXT NOT NULL DEFAULT '',
     trovato_il  TEXT NOT NULL,
-    inviato_il  TEXT
+    inviato_il  TEXT,
+    punteggio   INTEGER,
+    note        TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS annunci_da_inviare ON annunci (inviato_il) WHERE inviato_il IS NULL;
 """
+
+# Colonne aggiunte dopo la prima versione: servono agli archivi già esistenti.
+_COLONNE_NUOVE = {"punteggio": "INTEGER", "note": "TEXT NOT NULL DEFAULT ''"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +42,8 @@ class Annuncio:
     fonte: str = ""
     sommario: str = ""
     id: int | None = None
+    punteggio: int | None = None
+    note: str = ""
 
 
 def _adesso() -> str:
@@ -48,21 +55,27 @@ class Archivio:
         self.conn = conn
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(_SCHEMA)
+        presenti = {row["name"] for row in self.conn.execute("PRAGMA table_info(annunci)")}
+        for nome, tipo in _COLONNE_NUOVE.items():
+            if nome not in presenti:
+                self.conn.execute(f"ALTER TABLE annunci ADD COLUMN {nome} {tipo}")
 
     def aggiungi(self, annunci: Iterable[Annuncio]) -> int:
         """Inserisce gli annunci non ancora visti (per URL). Restituisce quanti sono nuovi."""
         with self.conn:
             cur = self.conn.executemany(
-                "INSERT OR IGNORE INTO annunci (url, titolo, fonte, sommario, trovato_il) "
-                "VALUES (?, ?, ?, ?, ?)",
-                [(a.url, a.titolo, a.fonte, a.sommario, _adesso()) for a in annunci],
+                "INSERT OR IGNORE INTO annunci "
+                "(url, titolo, fonte, sommario, punteggio, note, trovato_il) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [(a.url, a.titolo, a.fonte, a.sommario, a.punteggio, a.note, _adesso())
+                 for a in annunci],
             )
         return cur.rowcount
 
     def da_inviare(self) -> list[Annuncio]:
         rows = self.conn.execute(
-            "SELECT id, url, titolo, fonte, sommario FROM annunci "
-            "WHERE inviato_il IS NULL ORDER BY trovato_il, id"
+            "SELECT id, url, titolo, fonte, sommario, punteggio, note FROM annunci "
+            "WHERE inviato_il IS NULL ORDER BY punteggio DESC, trovato_il, id"
         )
         return [Annuncio(**row) for row in rows]
 
