@@ -1,10 +1,16 @@
 import sqlite3
+from datetime import UTC, datetime
+from types import SimpleNamespace as NS
+from unittest.mock import MagicMock
 
+import anthropic
+import httpx2
 import pytest
 
 from jobist.config import Settings
+from jobist.modelli import MODELLO_COLLAUDATO, Consumi, scegli_modello
 from jobist.notify import _urls, componi_digest
-from jobist.search import _prompt, costruisci_brief, web_search_tool
+from jobist.search import _prompt, _ricerca_web, cerca_annunci, costruisci_brief, web_search_tool
 from jobist.store import Annuncio, Archivio
 
 
@@ -67,3 +73,78 @@ def test_digest_escape_html():
 
 def test_notify_urls_multipli():
     assert _urls("mailto://a, tgram://b  ntfy://c\n") == ["mailto://a", "tgram://b", "ntfy://c"]
+
+
+def test_regole_opzionali(settings):
+    base = _prompt(settings, "x", [])
+    assert "RAL" not in base.split("Regole:")[1].split("- Ogni risultato")[0]
+    assert "Lingue ammesse" not in base
+    settings.job_search_ral_minima = "50.000 €"
+    settings.job_search_lingue = "italiano, inglese"
+    settings.job_search_aziende_seguite = "Acme, Esempio"
+    prompt = _prompt(settings, "x", [])
+    assert "RAL non indicata" in prompt
+    assert "Lingue ammesse: italiano, inglese" in prompt
+    assert "queste aziende: Acme, Esempio" in prompt
+
+
+def _usage(**kw):
+    base = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": None,
+            "cache_creation_input_tokens": None, "server_tool_use": None}
+    return NS(**(base | kw))
+
+
+def _risposta(stop_reason, testo, container=None):
+    return NS(stop_reason=stop_reason, content=[NS(type="text", text=testo)],
+              model="claude-opus-5-5", usage=_usage(), container=container,
+              stop_details=None, _request_id="req_x")
+
+
+def test_pause_turn_conserva_tutte_le_risposte(settings):
+    risposte = [_risposta("pause_turn", "uno", NS(id="c1")), _risposta("pause_turn", "due"),
+                _risposta("end_turn", "tre")]
+    client = MagicMock()
+    client.beta.messages.create.side_effect = risposte
+    assert _ricerca_web(client, settings, "claude-opus-5-5", Consumi(), "p") == "uno\ndue\ntre"
+    ultima = client.beta.messages.create.call_args.kwargs
+    assert [m["role"] for m in ultima["messages"]] == ["user", "assistant", "assistant"]
+    assert ultima["messages"][1]["content"] is risposte[0].content
+    assert ultima["container"] == "c1"
+
+
+def test_scelta_modello():
+    client = MagicMock()
+    client.models.list.return_value = [
+        NS(id="claude-opus-5-5", created_at=datetime(2026, 9, 1, tzinfo=UTC)),
+        NS(id="claude-opus-6", created_at=datetime(2027, 2, 1, tzinfo=UTC)),
+        NS(id="claude-fable-9", created_at=datetime(2027, 3, 1, tzinfo=UTC)),
+    ]
+    assert scegli_modello(client, "auto") == "claude-opus-6"
+    assert scegli_modello(client, "claude-sonnet-5-5") == "claude-sonnet-5-5"
+    client.models.list.side_effect = anthropic.APIConnectionError(
+        request=httpx2.Request("GET", "https://x.it"))
+    assert scegli_modello(client, "auto") == MODELLO_COLLAUDATO
+
+
+def test_modello_nuovo_non_compatibile(settings, monkeypatch):
+    errore = anthropic.BadRequestError(
+        "no", response=httpx2.Response(400, request=httpx2.Request("POST", "https://x.it")),
+        body=None)
+    client = MagicMock()
+    client.models.list.return_value = [
+        NS(id="claude-opus-6", created_at=datetime(2027, 2, 1, tzinfo=UTC))]
+    client.beta.messages.create.side_effect = [
+        errore, _risposta("end_turn", "testo"), _risposta("end_turn", '{"annunci": []}')]
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: client)
+    assert cerca_annunci(settings) == []
+    modelli = [c.kwargs["model"] for c in client.beta.messages.create.call_args_list]
+    assert modelli == ["claude-opus-6", MODELLO_COLLAUDATO, MODELLO_COLLAUDATO]
+
+
+def test_consumi():
+    c = Consumi()
+    c.aggiungi("claude-opus-5-5", _usage(input_tokens=1_000_000, output_tokens=100_000,
+                                         server_tool_use=NS(web_search_requests=10)))
+    assert c.costo == pytest.approx(4 + 2 + 0.10)
+    c.aggiungi("claude-opus-6", _usage(input_tokens=10))
+    assert "prezzo ignoto per: claude-opus-6" in str(c)

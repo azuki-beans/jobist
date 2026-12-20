@@ -20,7 +20,8 @@ class Settings(BaseSettings):
 
     # --- Claude API ---------------------------------------------------------
     anthropic_api_key: SecretStr
-    anthropic_model: str = "claude-opus-5-5"
+    # "auto" = l'Opus più recente disponibile; oppure un ID preciso, es. claude-opus-5-5
+    anthropic_model: str = "auto"
     # low | medium | high | xhigh | max (su Opus 5.5 il default dell'API è medium)
     anthropic_effort: str = "high"
 
@@ -31,10 +32,13 @@ class Settings(BaseSettings):
     job_search_seniority: str = ""
     job_search_modalita: str = ""
     job_search_localita: str = ""
-    # Area ammessa per gli annunci full remote: scarta quelli riservati ad altre aree e i
-    # "worldwide". Stringa vuota = nessun vincolo.
+    # Area ammessa per gli annunci full remote: scarta quelli riservati ad altre aree.
+    # Stringa vuota = nessun vincolo.
     job_search_area_remoto: str = "Europa"
     job_search_ral_minima: str = ""
+    job_search_lingue: str = ""  # lingue ammesse: scarta chi ne richiede altre
+    job_search_aziende: str = ""  # tipo di aziende cercate: settori, dimensioni
+    job_search_aziende_seguite: str = ""  # aziende da controllare a ogni esecuzione
     job_search_esclusioni: str = ""
     job_search_giorni: int = Field(14, ge=1)
     job_search_max_risultati: int = Field(10, ge=1)

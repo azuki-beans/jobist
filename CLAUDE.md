@@ -10,8 +10,9 @@ un digest con Apprise. **Non è un'app Django.** È un pacchetto Python con una 
   L'upload usa `if_generation_match` come lock ottimistico. Niente Cloud SQL.
 - **Notifiche**: Apprise via `NOTIFY_URLS`, una o più destinazioni. L'utente sceglie il canale.
   La regola "niente SMTP" di SASA non si applica qui: SMTP è solo una delle opzioni di Apprise.
-- **Claude**: `claude-opus-5-5`, adaptive thinking, `web_search_20260209`, gestione di
-  `pause_turn`, `fallbacks="default"` (beta `server-side-fallback-2026-07-01`) e una seconda
+- **Claude**: `ANTHROPIC_MODEL=auto` sceglie l'Opus più recente, con ripiego su
+  `MODELLO_COLLAUDATO` (`jobist/modelli.py`, dove ci sono anche i prezzi); adaptive thinking,
+  `web_search_20260209`, gestione di `pause_turn`, `fallbacks="default"` (beta `server-side-fallback-2026-07-01`) e una seconda
   chiamata con output `json_schema` per l'estrazione. SDK `anthropic` 2.x.
 - Configurazione con `pydantic-settings` (`jobist/config.py`). Le liste CSV usano `NoDecode`.
 
