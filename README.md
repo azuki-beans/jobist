@@ -40,6 +40,9 @@ Tutto si configura con variabili d'ambiente: vedi [`.env.example`](.env.example)
 | `JOBIST_DB_PATH` | File SQLite locale |
 | `JOBIST_DB_GCS_URI` | `gs://bucket/jobist.sqlite3` per tenere il database su GCS |
 
+Con più di 5 annunci il messaggio contiene i primi 3 in dettaglio e i link degli altri; i dettagli
+completi sono in un allegato HTML, sui canali che supportano gli allegati.
+
 Esempi di `NOTIFY_URLS`:
 
 ```env

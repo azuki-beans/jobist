@@ -33,12 +33,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             logger.info("Niente da inviare")
             return 0
 
-        titolo, corpo = componi_digest(da_inviare, _oggi())
+        titolo, corpo, allegato = componi_digest(da_inviare, _oggi())
         if args.dry_run:
             print(f"{titolo}\n\n{corpo}")
+            if allegato:
+                print(f"\nAllegato:\n{allegato}")
             return 0
 
-        if not invia(s.notify_urls.get_secret_value(), titolo, corpo):
+        if not invia(s.notify_urls.get_secret_value(), titolo, corpo, allegato):
             # Gli annunci restano "da inviare": ci si riprova alla prossima esecuzione.
             logger.error("Invio del digest fallito")
             return 1

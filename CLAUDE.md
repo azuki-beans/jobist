@@ -16,7 +16,9 @@ un digest con Apprise. **Non è un'app Django.** È un pacchetto Python con una 
   output `json_schema` per l'estrazione. SDK `anthropic` 2.x.
 - **Ricerca** (`jobist/search.py`): letture dirette (`jobist/bacheche.py`: API Lever/Ashby/
   Greenhouse e pagine carriere), un giro web per gruppo di `JOB_SEARCH_RUOLO` separato da `;`
-  (a rotazione con `JOB_SEARCH_GIRI`), verifica con `web_fetch` e punteggio, estrazione.
+  (a rotazione con `JOB_SEARCH_GIRI`), verifica con `web_fetch` dei soli annunci web, valutazione
+  finale con punteggio. I testi lunghi vanno solo nelle chiamate senza tool: con i tool il
+  contesto si ripaga a ogni passaggio.
   Limiti per giro e `COSTO_MASSIMO`. Un giro unico esauriva le ricerche sulle prime aziende.
 - **Criteri personali**: mai nel repo (è pubblico). Stanno in `stacks/criteri.yaml`, ignorato.
 - Configurazione con `pydantic-settings` (`jobist/config.py`). Le liste CSV usano `NoDecode`.

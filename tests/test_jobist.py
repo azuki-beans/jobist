@@ -12,7 +12,7 @@ import pytest
 from jobist import bacheche
 from jobist.config import Settings
 from jobist.modelli import MODELLO_COLLAUDATO, Consumi, scegli_modello
-from jobist.notify import _urls, componi_digest
+from jobist.notify import _lunghezza, _urls, componi_digest, invia
 from jobist.search import (
     Giro,
     _a_rotazione,
@@ -80,7 +80,9 @@ def test_domini_csv_e_precedenza(monkeypatch):
 
 
 def test_digest_escape_html():
-    titolo, corpo = componi_digest([Annuncio(url="https://x.it/?a=1&b=2", titolo="<Dev>")], "01/01")
+    titolo, corpo, allegato = componi_digest(
+        [Annuncio(url="https://x.it/?a=1&b=2", titolo="<Dev>")], "01/01")
+    assert allegato is None
     assert titolo == "Jobist: 1 annunci (01/01)"
     assert "&lt;Dev&gt;" in corpo and "a=1&amp;b=2" in corpo
 
@@ -279,5 +281,56 @@ def test_letture_dirette_ed_esclusione_dei_chiusi(settings, monkeypatch):
         _risposta("end_turn", "verifica"), _risposta("end_turn", json.dumps(dati))]
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: client)
     assert [a.titolo for a in cerca_annunci(settings)] == ["b"]
-    prompt = client.beta.messages.create.call_args_list[2].kwargs["messages"][0]["content"]
-    assert "testo b" in prompt and "testo a" not in prompt and "giro web" in prompt
+    _, _, verifica, finale = [
+        c.kwargs["messages"][0]["content"] for c in client.beta.messages.create.call_args_list]
+    assert "giro web" in verifica and "testo b" not in verifica  # le schede si leggono una volta
+    assert "testo b" in finale and "testo a" not in finale
+    assert finale.endswith("verifica")
+
+
+def test_pagine_carriere(settings, monkeypatch):
+    settings.anthropic_model = "claude-opus-5-5"
+    settings.job_search_pagine = ["https://acme.it/lavoro"]
+    monkeypatch.setattr("jobist.search.leggi_pagine", lambda urls: "pagina lunghissima")
+    estratte = {"posizioni": [
+        {"titolo": t, "azienda": "Acme", "url": f"https://acme.it/{t}", "dettagli": "Trento"}
+        for t in ("nuova", "vista")]}
+    client = MagicMock()
+    client.beta.messages.create.side_effect = [
+        _risposta("end_turn", json.dumps(estratte)), _risposta("end_turn", ""),
+        _risposta("end_turn", '{"annunci": [], "scartati": []}')]
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: client)
+    assert cerca_annunci(settings, ["https://acme.it/vista"]) == []
+    finale = client.beta.messages.create.call_args.kwargs["messages"][0]["content"]
+    assert "https://acme.it/nuova" in finale
+    assert "https://acme.it/vista" not in finale and "lunghissima" not in finale
+
+
+def _molti(n, testo="s"):
+    return [Annuncio(url=f"https://x.it/{i}", titolo=f"Ruolo {i}", sommario=testo, punteggio=90)
+            for i in range(n)]
+
+
+def test_digest_lungo_con_allegato():
+    _, corpo, allegato = componi_digest(_molti(8, "dettaglio"), "01/01")
+    assert corpo.count("dettaglio") == 3 and corpo.count("<li>") == 8
+    assert allegato.count("dettaglio") == 8
+    # Pochi annunci ma lunghissimi, oppure tantissimi: il messaggio resta nei limiti.
+    for annunci in (_molti(2, "x" * 3000), _molti(500, "x" * 400)):
+        _, corpo, allegato = componi_digest(annunci, "01/01")
+        assert _lunghezza(corpo) < 4000 and allegato
+
+
+def test_invio_telegram_con_allegato(monkeypatch):
+    titolo, corpo, allegato = componi_digest(_molti(8), "01/01")
+    chiamate = []
+
+    def post(url, **kw):
+        chiamate.append((url.rsplit("/", 1)[-1], kw))
+        return NS(status_code=200, content=b'{"ok": true, "result": {}}', text="{}")
+
+    monkeypatch.setattr("requests.post", post)
+    url = "tgram://123456789:abcdefghijklmnopqrstuvwxyzABCDEFGHI/12345"
+    assert invia(url, titolo, corpo, allegato)
+    metodi = [m for m, _ in chiamate]
+    assert "sendDocument" in metodi and metodi.count("sendMessage") <= 1
